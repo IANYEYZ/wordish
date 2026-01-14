@@ -1,0 +1,60 @@
+include("llm.ty")
+
+record := fs.readJson("data.json");
+
+requestDatamuse := (path) => {
+    res := http.get("https://api.datamuse.com/{path}")
+    # println(res)
+    res.json
+}
+askLLM := (prompt) => {
+    llmInstance := llm();
+    llmInstance.addMessage("user", prompt);
+    llmInstance.response(0)
+}
+getRelevant := (wd) => {
+    requestDatamuse("words?rel_jja={wd}").map(item => item["word"]) + 
+    requestDatamuse("words?rel_jjb={wd}").map(item => item["word"])
+}
+
+processInput := (inp) => {
+    descripters := [];
+    ["".join(inp.split(" ").map(item => match item {
+        (x) => x[0] == ":": { descripters.push(item[1..(item.len() - 1)]); "" },
+        _: item + " "
+    })).trim(), descripters]
+}
+repl := (prompt = ">> ") => {
+    while 1 {
+        inp := input(prompt);
+        [out, desc] := processInput(inp);
+        if desc.has("exit") { break; }
+        if desc.has("reverse") {
+            cnt := 0; str := "";
+            requestDatamuse("words?ml={out.trim().replace(" ", "+")}").map(item => item.word).map(item => {
+                if cnt < 10 str += "- {item}\n";
+                cnt += 1;
+            })
+            printmd(str)
+        } elif desc.has("tick") {
+            record["words"][out] := "ticked"
+        } elif desc.has("suggestion") {
+            base := record["words"].keys()
+            res := base.reduce((a, b) => a + getRelevant(b), []).filter(item => {
+                record["words"][item] == nil
+            }).shuffle(); res = res.sub(0, 10)
+            println(res)
+        } else {
+            if record["words"][out] != nil && record["words"][out] != "ticked" {
+                printmd(record["words"][out]);
+            } else {
+                res := askLLM("'{out}' 是什么意思？以清晰的格式回复其释义（若有多个，全都列出，包括较冷门甚至已弃用的用法，按词性整理），示例句子，word family，词源\n"
+                            "不要输出其他内容").trim();
+                printmd(res);
+                record["words"][out] := res;
+            }
+        }
+    }
+    fs.writeJson("data.json", record);
+}
+repl()
